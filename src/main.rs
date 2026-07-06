@@ -15,7 +15,9 @@ fn main() -> Result<()> {
         shell.write_prompt("$ ")?;
 
         if let Some(cmd) = shell.read_line(&mut line_buffer)? {
-            shell.handle_command(cmd)?;
+            if shell.handle_command(cmd)? {
+                break;
+            }
         } else {
             break; // EOF
         }
@@ -30,14 +32,18 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn handle_command(&mut self, cmd: &str) -> Result<()> {
+    pub fn handle_command(&mut self, cmd: &str) -> Result<bool> {
         match cmd {
+            "exit" => {
+                return Ok(true);
+            }
+
             _ => {
                 writeln!(self.stdout, "{cmd}: command not found");
             }
         }
 
-        Ok(())
+        Ok(false)
     }
 
     pub fn new(
