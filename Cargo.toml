@@ -5,7 +5,11 @@ authors = ["Codecrafters <hello@codecrafters.io>"]
 edition = "2024"
 rust-version = "1.96"
 
+[lints.rust]
+unused = "allow"
+
 [dependencies]
 anyhow = "1.0.68"                                # error handling
 bytes = "1.3.0"                                  # helps manage buffers
+derive_more = {version = "1", features = ["from"]}
 thiserror = "1.0.38"                             # error handling
