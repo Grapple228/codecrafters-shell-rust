@@ -1,5 +1,6 @@
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::io::{StdinLock, StdoutLock, stdin, stdout};
+use std::str::Split;
 mod error;
 
 pub use error::{Error, Result};
@@ -14,8 +15,16 @@ fn main() -> Result<()> {
     loop {
         shell.write_prompt("$ ")?;
 
-        if let Some(cmd) = shell.read_line(&mut line_buffer)? {
-            if shell.handle_command(cmd)? {
+        if let Some(input) = shell.read_line(&mut line_buffer)? {
+            let (cmd, args) = if let Some((cmd, args)) = input.split_once(' ') {
+                let args = args.split(' ');
+
+                (cmd, Some(args))
+            } else {
+                (input, None)
+            };
+
+            if shell.handle_command(cmd, args)? {
                 break;
             }
         } else {
@@ -32,10 +41,25 @@ pub struct Shell {
 }
 
 impl Shell {
-    pub fn handle_command(&mut self, cmd: &str) -> Result<bool> {
+    pub fn handle_command(&mut self, cmd: &str, args: Option<Split<char>>) -> Result<bool> {
         match cmd {
             "exit" => {
                 return Ok(true);
+            }
+
+            "echo" => {
+                if let Some(args) = args {
+                    let mut result = String::new();
+
+                    for arg in args {
+                        result.push_str(arg);
+                        result.push(' ');
+                    }
+                    // pop last whitespace
+                    result.pop();
+
+                    writeln!(self.stdout, "{result}");
+                }
             }
 
             _ => {
