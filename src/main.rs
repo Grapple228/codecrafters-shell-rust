@@ -2,6 +2,7 @@ use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::io::{StdinLock, StdoutLock, stdin, stdout};
 use std::path::{Path, PathBuf};
 use std::str::{Split, SplitWhitespace};
+use std::{os, process};
 mod error;
 
 pub use error::{Error, Result};
@@ -161,7 +162,33 @@ impl<'a> Shell<'a> {
         };
 
         match cmd {
-            Command::Path(path, args) => {}
+            Command::Path(path_cmd, args) => {
+                use std::process::Command as ProcessCommand;
+
+                let mut cmd = process::Command::new(&path_cmd.name);
+
+                if let Some(args) = args {
+                    cmd.args(args);
+                }
+
+                cmd.stdin(std::process::Stdio::inherit())
+                    .stdout(std::process::Stdio::inherit())
+                    .stderr(std::process::Stdio::inherit());
+
+                match cmd.status() {
+                    Ok(exit_status) => {
+                        if !exit_status.success() {
+                            let code = exit_status.code().unwrap_or(-1);
+                            writeln!(self.stdout, "{}: exited with code {}", path_cmd.name, code)?;
+                            self.stdout.flush()?;
+                        }
+                    }
+                    Err(e) => {
+                        writeln!(self.stdout, "{}: {}", path_cmd.name, e)?;
+                        self.stdout.flush()?;
+                    }
+                }
+            }
 
             Command::Exit => {
                 return Ok(true);
