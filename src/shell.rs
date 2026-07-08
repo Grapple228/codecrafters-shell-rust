@@ -1,5 +1,6 @@
-use crate::{Error, Result, command::Command};
+use crate::{Error, Result, command::Command, utils};
 use std::{
+    env,
     io::{BufRead, BufReader, BufWriter, StdinLock, StdoutLock, Write},
     path::PathBuf,
     process,
@@ -78,18 +79,32 @@ impl<'a> Shell<'a> {
             }
 
             Command::Cd(args) => {
-                let path = if let Some(mut args) = args {
+                let mut path = if let Some(mut args) = args {
                     args.next().unwrap_or("./")
                 } else {
                     "./"
                 };
 
-                let cd_path = PathBuf::from(path);
+                // home directory
+                let cd_path = if path == "~" || path.starts_with("~/") {
+                    let Some(home) = utils::fs::get_home_dir() else {
+                        writeln!(self.stdout, "cd: HOME not set")?;
+                        return Ok(false);
+                    };
+
+                    if path == "~" {
+                        home
+                    } else {
+                        home.join(&path[2..]) // пропускаем "~/"
+                    }
+                } else {
+                    PathBuf::from(path)
+                };
 
                 let cur_dir = if cd_path.is_absolute() {
                     cd_path
                 } else {
-                    Self::resolve_path(self.cur_dir.clone(), cd_path)
+                    utils::fs::resolve_relative_path(self.cur_dir.clone(), cd_path)
                 };
 
                 if !cur_dir.exists() {
@@ -134,27 +149,6 @@ impl<'a> Shell<'a> {
         }
 
         Ok(false)
-    }
-
-    fn resolve_path(base: PathBuf, relative: PathBuf) -> PathBuf {
-        let mut result = base;
-
-        for component in relative.components() {
-            match component {
-                std::path::Component::ParentDir => {
-                    result.pop(); // поднимаемся на уровень выше
-                }
-                std::path::Component::CurDir => {
-                    // игнорируем .
-                }
-                std::path::Component::Normal(name) => {
-                    result.push(name);
-                }
-                _ => {}
-            }
-        }
-
-        result
     }
 
     pub fn new(

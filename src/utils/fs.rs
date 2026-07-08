@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+use std::env;
 use std::path::PathBuf;
 
 use crate::command::PathCommand;
@@ -19,4 +21,41 @@ pub fn is_executable(path: &PathBuf) -> bool {
     } else {
         false
     }
+}
+
+pub fn get_home_dir() -> Option<PathBuf> {
+    // Windows
+    #[cfg(target_os = "windows")]
+    if let Ok(path) = env::var("USERPROFILE") {
+        return Some(PathBuf::from(path));
+    }
+
+    // Unix/Linux/Mac
+    #[cfg(not(target_os = "windows"))]
+    if let Ok(path) = env::var("HOME") {
+        return Some(PathBuf::from(path));
+    }
+
+    None
+}
+
+pub fn resolve_relative_path(base: PathBuf, relative: PathBuf) -> PathBuf {
+    let mut result = base;
+
+    for component in relative.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                result.pop(); // поднимаемся на уровень выше
+            }
+            std::path::Component::CurDir => {
+                // игнорируем .
+            }
+            std::path::Component::Normal(name) => {
+                result.push(name);
+            }
+            _ => {}
+        }
+    }
+
+    result
 }
