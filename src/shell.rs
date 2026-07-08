@@ -78,30 +78,31 @@ impl<'a> Shell<'a> {
             }
 
             Command::Cd(args) => {
-                if let Some(mut args) = args {
-                    let path = args.next().unwrap_or("./");
-
-                    #[allow(irrefutable_let_patterns)]
-                    let Ok(cd_path) = PathBuf::from_str(path) else {
-                        writeln!(self.stdout, "cd: {}: No such file or directory", path);
-                        return Ok(false);
-                    };
-
-                    if !cd_path.exists() {
-                        writeln!(self.stdout, "cd: {}: No such file or directory", path);
-                        return Ok(false);
-                    }
-
-                    if cd_path.is_absolute() {
-                        // goto path
-                        self.cur_dir = cd_path;
-                        return Ok(false);
-                    }
-
-                    todo!("relative paths currently not supported")
+                let path = if let Some(mut args) = args {
+                    args.next().unwrap_or("./")
                 } else {
-                    writeln!(self.stdout, "expected a path after cd command")?;
+                    "./"
+                };
+
+                let cd_path = PathBuf::from(path);
+
+                let cur_dir = if cd_path.is_absolute() {
+                    cd_path
+                } else {
+                    Self::resolve_path(self.cur_dir.clone(), cd_path)
+                };
+
+                if !cur_dir.exists() {
+                    writeln!(self.stdout, "cd: {}: No such file or directory", path);
+                    return Ok(false);
                 }
+
+                if !cur_dir.is_dir() {
+                    writeln!(self.stdout, "cd: {}: Not a directory", path)?;
+                    return Ok(false);
+                }
+
+                self.cur_dir = cur_dir;
             }
 
             Command::Type(args) => {
@@ -133,6 +134,27 @@ impl<'a> Shell<'a> {
         }
 
         Ok(false)
+    }
+
+    fn resolve_path(base: PathBuf, relative: PathBuf) -> PathBuf {
+        let mut result = base;
+
+        for component in relative.components() {
+            match component {
+                std::path::Component::ParentDir => {
+                    result.pop(); // поднимаемся на уровень выше
+                }
+                std::path::Component::CurDir => {
+                    // игнорируем .
+                }
+                std::path::Component::Normal(name) => {
+                    result.push(name);
+                }
+                _ => {}
+            }
+        }
+
+        result
     }
 
     pub fn new(
