@@ -1,8 +1,5 @@
-#[cfg(target_os = "windows")]
-use std::env;
-use std::path::PathBuf;
-
 use crate::command::PathCommand;
+use std::path::PathBuf;
 
 pub fn is_executable(path: &PathBuf) -> bool {
     if let Ok(metadata) = path.metadata() {
@@ -24,6 +21,8 @@ pub fn is_executable(path: &PathBuf) -> bool {
 }
 
 pub fn get_home_dir() -> Option<PathBuf> {
+    use std::env;
+
     // Windows
     #[cfg(target_os = "windows")]
     if let Ok(path) = env::var("USERPROFILE") {
