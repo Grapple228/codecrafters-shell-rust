@@ -3,9 +3,9 @@ use std::{
     str::{Split, SplitWhitespace},
 };
 
-use crate::utils;
+use crate::{ArgParser, utils};
 
-pub type Args<'a> = Option<SplitWhitespace<'a>>;
+pub type Args<'a> = Option<ArgParser<'a>>;
 
 pub struct PathCommand {
     pub name: String,
@@ -45,7 +45,7 @@ pub enum Command<'a> {
     Cd(Args<'a>),
     Exit,
     Pwd,
-    Echo(Option<Split<'a, char>>),
+    Echo(Args<'a>),
     Type(Args<'a>),
 
     Path(PathCommand, Args<'a>),
@@ -69,25 +69,16 @@ impl<'a> Command<'a> {
             return None;
         }
 
-        // echo
-        if let Some(rest) = trimmed.strip_prefix("echo ") {
-            return Some(Self::Echo(Some(rest.trim().split(' '))));
-        } else if trimmed == "echo" {
-            return Some(Self::Echo(None));
-        }
-
-        // other
-        let (cmd, args) = match trimmed.find(char::is_whitespace) {
-            Some(pos) => {
-                let (cmd, rest) = trimmed.split_at(pos);
-                (cmd, Some(rest.split_whitespace()))
-            }
-            None => (trimmed, None),
+        let (cmd, args) = if let Some((cmd, args)) = trimmed.split_once(' ') {
+            (cmd, Some(ArgParser::new(args)))
+        } else {
+            (trimmed, None)
         };
 
         match cmd {
             "exit" => Some(Self::Exit),
             "pwd" => Some(Self::Pwd),
+            "echo" => Some(Self::Echo(args)),
             "type" => Some(Self::Type(args)),
             "cd" => Some(Self::Cd(args)),
             other => {

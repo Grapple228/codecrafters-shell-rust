@@ -1,4 +1,4 @@
-use crate::{Error, Result, command::Command, utils};
+use crate::{Error, Result, arg_parser::Arg, command::Command, utils};
 use std::{
     env,
     io::{BufRead, BufReader, BufWriter, StdinLock, StdoutLock, Write},
@@ -42,6 +42,7 @@ impl<'a> Shell<'a> {
                 let mut cmd = process::Command::new(&path_cmd.name);
 
                 if let Some(args) = args {
+                    let args: Vec<String> = args.map(|v| v.to_string()).collect();
                     cmd.args(args);
                 }
 
@@ -70,7 +71,18 @@ impl<'a> Shell<'a> {
 
             Command::Echo(args) => {
                 if let Some(args) = args {
-                    let result: String = args.collect::<Vec<_>>().join(" ");
+                    let mut result = String::new();
+
+                    for arg in args {
+                        for c in arg.as_str() {
+                            result.push(c);
+                        }
+
+                        result.push(' ');
+                    }
+
+                    result.pop();
+
                     writeln!(self.stdout, "{}", result)?;
                 } else {
                     writeln!(self.stdout)?;
@@ -80,25 +92,31 @@ impl<'a> Shell<'a> {
 
             Command::Cd(args) => {
                 let mut path = if let Some(mut args) = args {
-                    args.next().unwrap_or("./")
+                    args.next().unwrap_or(Arg::new("./"))
                 } else {
-                    "./"
+                    Arg::new("./")
                 };
 
                 // home directory
-                let cd_path = if path == "~" || path.starts_with("~/") {
+                let cd_path = if path.equals("~") || path.starts_with("~/") {
                     let Some(home) = utils::fs::get_home_dir() else {
                         writeln!(self.stdout, "cd: HOME not set")?;
                         return Ok(false);
                     };
 
-                    if path == "~" {
+                    if path.equals("~") {
                         home
                     } else {
-                        home.join(&path[2..]) // пропускаем "~/"
+                        let mut chars = path.as_str();
+                        // skip "~/"
+                        chars.next();
+                        chars.next();
+                        let result: String = chars.collect();
+
+                        home.join(result)
                     }
                 } else {
-                    PathBuf::from(path)
+                    PathBuf::from(path.to_string())
                 };
 
                 let cur_dir = if cd_path.is_absolute() {
@@ -108,12 +126,16 @@ impl<'a> Shell<'a> {
                 };
 
                 if !cur_dir.exists() {
-                    writeln!(self.stdout, "cd: {}: No such file or directory", path);
+                    writeln!(
+                        self.stdout,
+                        "cd: {}: No such file or directory",
+                        path.as_raw()
+                    );
                     return Ok(false);
                 }
 
                 if !cur_dir.is_dir() {
-                    writeln!(self.stdout, "cd: {}: Not a directory", path)?;
+                    writeln!(self.stdout, "cd: {}: Not a directory", path.as_raw())?;
                     return Ok(false);
                 }
 
@@ -122,27 +144,32 @@ impl<'a> Shell<'a> {
 
             Command::Type(args) => {
                 if let Some(mut args) = args {
-                    let cmd_name = args.next().unwrap_or("");
+                    let cmd_name = args.next().unwrap_or(Arg::new(""));
 
                     if cmd_name.is_empty() {
                         writeln!(self.stdout, "expected a command after 'type' keyword")?;
-                    } else if let Some(cmd) = Command::parse(cmd_name, &self.path) {
-                        match cmd {
-                            Command::Path(path_cmd, _) => {
-                                writeln!(
-                                    self.stdout,
-                                    "{} is {}",
-                                    cmd_name,
-                                    path_cmd.path.display()
-                                )?;
-                            }
-                            _ => {
-                                writeln!(self.stdout, "{} is a shell builtin", cmd_name)?;
-                            }
-                        }
                     } else {
-                        writeln!(self.stdout, "{}: not found", cmd_name)?;
+                        let cmd_str = cmd_name.to_string();
+
+                        if let Some(cmd) = Command::parse(&cmd_str, &self.path) {
+                            match cmd {
+                                Command::Path(path_cmd, _) => {
+                                    writeln!(
+                                        self.stdout,
+                                        "{} is {}",
+                                        cmd_str,
+                                        path_cmd.path.display()
+                                    )?;
+                                }
+                                _ => {
+                                    writeln!(self.stdout, "{} is a shell builtin", cmd_str,)?;
+                                }
+                            }
+                        } else {
+                            writeln!(self.stdout, "{}: not found", cmd_str)?;
+                        }
                     }
+
                     self.stdout.flush()?;
                 }
             }
