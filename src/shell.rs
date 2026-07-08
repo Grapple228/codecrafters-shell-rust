@@ -3,6 +3,7 @@ use std::{
     io::{BufRead, BufReader, BufWriter, StdinLock, StdoutLock, Write},
     path::PathBuf,
     process,
+    str::FromStr,
 };
 
 pub struct Shell<'a> {
@@ -74,6 +75,33 @@ impl<'a> Shell<'a> {
                     writeln!(self.stdout)?;
                 }
                 self.stdout.flush()?;
+            }
+
+            Command::Cd(args) => {
+                if let Some(mut args) = args {
+                    let path = args.next().unwrap_or("./");
+
+                    #[allow(irrefutable_let_patterns)]
+                    let Ok(cd_path) = PathBuf::from_str(path) else {
+                        writeln!(self.stdout, "cd: {}: No such file or directory", path);
+                        return Ok(false);
+                    };
+
+                    if !cd_path.exists() {
+                        writeln!(self.stdout, "cd: {}: No such file or directory", path);
+                        return Ok(false);
+                    }
+
+                    if cd_path.is_absolute() {
+                        // goto path
+                        self.cur_dir = cd_path;
+                        return Ok(false);
+                    }
+
+                    todo!("relative paths currently not supported")
+                } else {
+                    writeln!(self.stdout, "expected a path after cd command")?;
+                }
             }
 
             Command::Type(args) => {

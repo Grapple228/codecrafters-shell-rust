@@ -42,6 +42,7 @@ impl PathCommand {
 }
 
 pub enum Command<'a> {
+    Cd(Args<'a>),
     Exit,
     Pwd,
     Echo(Option<Split<'a, char>>),
@@ -55,6 +56,7 @@ impl<'a> Command<'a> {
         match self {
             Command::Pwd => "pwd",
             Command::Exit => "exit",
+            Command::Cd(_) => "cd",
             Command::Echo(_) => "echo",
             Command::Type(_) => "type",
             Command::Path(path, _) => &path.name,
@@ -87,6 +89,7 @@ impl<'a> Command<'a> {
             "exit" => Some(Self::Exit),
             "pwd" => Some(Self::Pwd),
             "type" => Some(Self::Type(args)),
+            "cd" => Some(Self::Cd(args)),
             other => {
                 let Some(path_command) = PathCommand::find_in_path(other, path_dirs) else {
                     return None;
