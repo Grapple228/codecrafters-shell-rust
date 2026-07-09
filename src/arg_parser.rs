@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     ops::{Index, IndexMut, Range},
     slice::SliceIndex,
 };
@@ -48,8 +49,23 @@ impl<'a> Arg<'a> {
         self.as_str().next().is_none()
     }
 
-    pub fn to_string(&self) -> String {
-        self.as_str().collect()
+    fn needs_processing(&self) -> bool {
+        let bytes = self.raw.as_bytes();
+        for &b in bytes {
+            if b == b'\'' || b == b'"' || b == b'\\' {
+                return true;
+            }
+        }
+        false
+    }
+
+    // Возвращает Cow<str> - заимствованную если возможно, иначе владеющую
+    pub fn to_cow(&self) -> Cow<'a, str> {
+        if !self.needs_processing() {
+            Cow::Borrowed(self.raw)
+        } else {
+            Cow::Owned(self.as_str().collect())
+        }
     }
 
     // Возвращает сырой слайс как есть

@@ -34,16 +34,20 @@ impl<'a> Shell<'a> {
                 self.stdout.flush()?;
             }
 
-            Command::Path(path_cmd, args) => {
+            Command::Path(path_cmd, mut args) => {
                 use std::process::Command as ProcessCommand;
 
                 // todo: replace for release
                 // let mut cmd = process::Command::new(&path_cmd.path);
                 let mut cmd = process::Command::new(&path_cmd.name);
 
-                if let Some(args) = args {
-                    let args: Vec<String> = args.map(|v| v.to_string()).collect();
-                    cmd.args(args);
+                if let Some(ref mut parser) = args {
+                    for arg in parser {
+                        match arg.to_cow() {
+                            std::borrow::Cow::Borrowed(s) => cmd.arg(s),
+                            std::borrow::Cow::Owned(ref s) => cmd.arg(s),
+                        };
+                    }
                 }
 
                 cmd.stdin(std::process::Stdio::inherit())
@@ -70,23 +74,21 @@ impl<'a> Shell<'a> {
             }
 
             Command::Echo(args) => {
-                if let Some(args) = args {
-                    let mut result = String::new();
+                let mut first = true;
 
-                    for arg in args {
-                        for c in arg.as_str() {
-                            result.push(c);
+                if let Some(mut args) = args {
+                    while let Some(arg) = args.next() {
+                        if !first {
+                            write!(self.stdout, " ")?;
                         }
-
-                        result.push(' ');
+                        for ch in arg.as_str() {
+                            write!(self.stdout, "{}", ch)?;
+                        }
+                        first = false;
                     }
-
-                    result.pop();
-
-                    writeln!(self.stdout, "{}", result)?;
-                } else {
-                    writeln!(self.stdout)?;
                 }
+
+                writeln!(self.stdout)?;
                 self.stdout.flush()?;
             }
 
@@ -116,7 +118,7 @@ impl<'a> Shell<'a> {
                         home.join(result)
                     }
                 } else {
-                    PathBuf::from(path.to_string())
+                    PathBuf::from(path.to_cow().as_ref())
                 };
 
                 let cur_dir = if cd_path.is_absolute() {
@@ -149,7 +151,7 @@ impl<'a> Shell<'a> {
                     if cmd_name.is_empty() {
                         writeln!(self.stdout, "expected a command after 'type' keyword")?;
                     } else {
-                        let cmd_str = cmd_name.to_string();
+                        let cmd_str = cmd_name.to_cow();
 
                         if let Some(cmd) = Command::parse(&cmd_str, &self.path) {
                             match cmd {

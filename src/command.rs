@@ -72,9 +72,9 @@ impl<'a> Command<'a> {
         let mut args = ArgParser::new(trimmed);
 
         let first_arg = args.next()?;
-        let cmd_str: String = first_arg.to_string();
+        let cmd_str = first_arg.to_cow();
 
-        match cmd_str.as_str() {
+        match cmd_str.as_ref() {
             "exit" => Some(Self::Exit),
             "pwd" => Some(Self::Pwd),
             "echo" => Some(Self::Echo(Some(args))),
