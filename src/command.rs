@@ -11,6 +11,7 @@ pub type Args<'a> = Option<ArgParser<'a>>;
 #[repr(u8)]
 pub enum Fd {
     Stdout = 1,
+    Stderr = 2,
 }
 
 pub struct Redirect {
@@ -111,7 +112,7 @@ impl<'a> Command<'a> {
         let mut in_double = false;
         let mut escape = false;
 
-        // Ищем "1>" или ">" вне кавычек
+        // Ищем "1>", "2>" или ">" вне кавычек
         for i in 0..bytes.len() {
             let b = bytes[i];
 
@@ -127,13 +128,16 @@ impl<'a> Command<'a> {
                 b'>' if !in_single && !in_double => {
                     // Нашли >
 
-                    // Определяем, это "1>" или просто ">"
-                    let cmd_end = if i >= 1 && bytes[i - 1] == b'1' {
-                        // "1>" - обрезаем до 1
-                        i - 1
+                    // Определяем fd и где заканчивается команда
+                    let (cmd_end, fd) = if i >= 1 && bytes[i - 1] == b'1' {
+                        // "1>" - stdout
+                        (i - 1, Fd::Stdout)
+                    } else if i >= 1 && bytes[i - 1] == b'2' {
+                        // "2>" - stderr
+                        (i - 1, Fd::Stderr)
                     } else {
-                        // ">" - обрезаем до >
-                        i
+                        // ">" - по умолчанию stdout
+                        (i, Fd::Stdout)
                     };
 
                     let cmd_part = input[..cmd_end].trim_end();
@@ -145,14 +149,7 @@ impl<'a> Command<'a> {
                     let file_part = input[file_start..].trim();
                     let file = Self::parse_file_arg(file_part);
 
-                    return (
-                        cmd_part,
-                        Some(Redirect {
-                            fd: Fd::Stdout,
-                            file,
-                            append,
-                        }),
-                    );
+                    return (cmd_part, Some(Redirect { fd, file, append }));
                 }
                 _ => {}
             }

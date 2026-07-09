@@ -1,4 +1,9 @@
-use crate::{Error, Result, arg_parser::Arg, command::Command, utils};
+use crate::{
+    Error, Result,
+    arg_parser::Arg,
+    command::{Command, Fd},
+    utils,
+};
 use std::{
     env,
     io::{BufRead, BufReader, BufWriter, StderrLock, StdinLock, StdoutLock, Write},
@@ -29,16 +34,25 @@ impl<'a> Shell<'a> {
             return Ok(false);
         };
 
-        let mut stdout_writer: Box<dyn Write> = match &cmd {
+        let (mut stdout_writer, mut stderr_writer): (Box<dyn Write>, Box<dyn Write>) = match &cmd {
             Command::Pwd(Some(redirect))
             | Command::Echo(_, Some(redirect))
             | Command::Type(_, Some(redirect))
-            | Command::Cd(_, Some(redirect)) => Box::new(std::fs::File::create(&redirect.file)?),
-            _ => Box::new(&mut self.stdout),
+            | Command::Cd(_, Some(redirect)) => match redirect.fd {
+                Fd::Stdout => (
+                    Box::new(std::fs::File::create(&redirect.file)?),
+                    Box::new(&mut self.stderr),
+                ),
+                Fd::Stderr => (
+                    Box::new(&mut self.stdout),
+                    Box::new(std::fs::File::create(&redirect.file)?),
+                ),
+            },
+            _ => (Box::new(&mut self.stdout), Box::new(&mut self.stderr)),
         };
 
         match cmd {
-            Command::Pwd(redirect) => {
+            Command::Pwd(_) => {
                 writeln!(stdout_writer, "{}", self.cur_dir.display())?;
                 stdout_writer.flush()?;
             }
@@ -59,21 +73,32 @@ impl<'a> Shell<'a> {
                     }
                 }
 
-                if let Some(ref redir) = redirect {
-                    let file = std::fs::File::create(&redir.file)?;
-                    cmd.stdout(file);
-                } else {
-                    cmd.stdout(std::process::Stdio::inherit());
+                match redirect {
+                    Some(ref redir) => match redir.fd {
+                        Fd::Stdout => {
+                            let file = std::fs::File::create(&redir.file)?;
+                            cmd.stdout(file);
+                            cmd.stderr(std::process::Stdio::inherit());
+                        }
+                        Fd::Stderr => {
+                            let file = std::fs::File::create(&redir.file)?;
+                            cmd.stderr(file);
+                            cmd.stdout(std::process::Stdio::inherit());
+                        }
+                    },
+                    None => {
+                        cmd.stdout(std::process::Stdio::inherit());
+                        cmd.stderr(std::process::Stdio::inherit());
+                    }
                 }
 
-                cmd.stderr(std::process::Stdio::inherit());
                 cmd.stdin(std::process::Stdio::inherit());
 
                 match cmd.status() {
                     Ok(_) => {}
                     Err(e) => {
-                        writeln!(self.stderr, "{}: {}", path_cmd.name, e)?;
-                        self.stderr.flush()?;
+                        writeln!(stderr_writer, "{}: {}", path_cmd.name, e)?;
+                        stderr_writer.flush()?;
                     }
                 }
             }
@@ -111,8 +136,8 @@ impl<'a> Shell<'a> {
                 // home directory
                 let cd_path = if path.equals("~") || path.starts_with("~/") {
                     let Some(home) = utils::fs::get_home_dir() else {
-                        writeln!(self.stderr, "cd: HOME not set")?;
-                        self.stderr.flush()?;
+                        writeln!(stderr_writer, "cd: HOME not set")?;
+                        stderr_writer.flush()?;
                         return Ok(false);
                     };
 
@@ -133,17 +158,17 @@ impl<'a> Shell<'a> {
 
                 if !cur_dir.exists() {
                     writeln!(
-                        self.stderr,
+                        stderr_writer,
                         "cd: {}: No such file or directory",
                         path.as_raw()
                     )?;
-                    self.stderr.flush()?;
+                    stderr_writer.flush()?;
                     return Ok(false);
                 }
 
                 if !cur_dir.is_dir() {
-                    writeln!(self.stderr, "cd: {}: Not a directory", path.as_raw())?;
-                    self.stderr.flush()?;
+                    writeln!(stderr_writer, "cd: {}: Not a directory", path.as_raw())?;
+                    stderr_writer.flush()?;
                     return Ok(false);
                 }
 
@@ -155,8 +180,8 @@ impl<'a> Shell<'a> {
                     let cmd_name = args.next().unwrap_or(Arg::new(""));
 
                     if cmd_name.is_empty() {
-                        writeln!(self.stderr, "expected a command after 'type' keyword")?;
-                        self.stderr.flush()?;
+                        writeln!(stderr_writer, "expected a command after 'type' keyword")?;
+                        stderr_writer.flush()?;
                     } else {
                         let cmd_str = cmd_name.to_cow();
 
@@ -175,8 +200,8 @@ impl<'a> Shell<'a> {
                                 }
                             }
                         } else {
-                            writeln!(self.stderr, "{}: not found", cmd_str)?;
-                            self.stderr.flush()?;
+                            writeln!(stderr_writer, "{}: not found", cmd_str)?;
+                            stderr_writer.flush()?;
                         }
                     }
 
