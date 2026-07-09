@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     path::PathBuf,
     str::{Split, SplitWhitespace},
 };
@@ -6,6 +7,18 @@ use std::{
 use crate::{ArgParser, utils};
 
 pub type Args<'a> = Option<ArgParser<'a>>;
+
+#[repr(u8)]
+pub enum Fd {
+    Stdout = 1,
+}
+
+pub struct Redirect {
+    pub fd: Fd,
+    pub file: String,
+    // true if >>, false if >
+    pub append: bool,
+}
 
 pub struct PathCommand {
     pub name: String,
@@ -42,24 +55,24 @@ impl PathCommand {
 }
 
 pub enum Command<'a> {
-    Cd(Args<'a>),
+    Cd(Args<'a>, Option<Redirect>),
     Exit,
-    Pwd,
-    Echo(Args<'a>),
-    Type(Args<'a>),
+    Pwd(Option<Redirect>),
+    Echo(Args<'a>, Option<Redirect>),
+    Type(Args<'a>, Option<Redirect>),
 
-    Path(PathCommand, Args<'a>),
+    Path(PathCommand, Args<'a>, Option<Redirect>),
 }
 
 impl<'a> Command<'a> {
     pub fn name(&self) -> &str {
         match self {
-            Command::Pwd => "pwd",
+            Command::Pwd(_) => "pwd",
             Command::Exit => "exit",
-            Command::Cd(_) => "cd",
-            Command::Echo(_) => "echo",
-            Command::Type(_) => "type",
-            Command::Path(path, _) => &path.name,
+            Command::Cd(_, _) => "cd",
+            Command::Echo(_, _) => "echo",
+            Command::Type(_, _) => "type",
+            Command::Path(path, _, _) => &path.name,
         }
     }
 
@@ -69,24 +82,92 @@ impl<'a> Command<'a> {
             return None;
         }
 
-        let mut args = ArgParser::new(trimmed);
+        let (cmd_part, redirect) = Self::parse_redirect(trimmed);
+
+        let mut args = ArgParser::new(cmd_part);
 
         let first_arg = args.next()?;
         let cmd_str = first_arg.to_cow();
 
         match cmd_str.as_ref() {
             "exit" => Some(Self::Exit),
-            "pwd" => Some(Self::Pwd),
-            "echo" => Some(Self::Echo(Some(args))),
-            "type" => Some(Self::Type(Some(args))),
-            "cd" => Some(Self::Cd(Some(args))),
+            "pwd" => Some(Self::Pwd(redirect)),
+            "echo" => Some(Self::Echo(Some(args), redirect)),
+            "type" => Some(Self::Type(Some(args), redirect)),
+            "cd" => Some(Self::Cd(Some(args), redirect)),
             other => {
                 let Some(path_command) = PathCommand::find_in_path(other, path_dirs) else {
                     return None;
                 };
 
-                Some(Self::Path(path_command, Some(args)))
+                Some(Self::Path(path_command, Some(args), redirect))
             }
+        }
+    }
+
+    fn parse_redirect(input: &str) -> (&str, Option<Redirect>) {
+        let bytes = input.as_bytes();
+        let mut in_single = false;
+        let mut in_double = false;
+        let mut escape = false;
+
+        // Ищем "1>" или ">" вне кавычек
+        for i in 0..bytes.len() {
+            let b = bytes[i];
+
+            if escape {
+                escape = false;
+                continue;
+            }
+
+            match b {
+                b'\\' => escape = true,
+                b'\'' if !in_double => in_single = !in_single,
+                b'"' if !in_single => in_double = !in_double,
+                b'>' if !in_single && !in_double => {
+                    // Нашли >
+
+                    // Определяем, это "1>" или просто ">"
+                    let cmd_end = if i >= 1 && bytes[i - 1] == b'1' {
+                        // "1>" - обрезаем до 1
+                        i - 1
+                    } else {
+                        // ">" - обрезаем до >
+                        i
+                    };
+
+                    let cmd_part = input[..cmd_end].trim_end();
+
+                    // Проверяем на >>
+                    let append = i + 1 < bytes.len() && bytes[i + 1] == b'>';
+                    let file_start = if append { i + 2 } else { i + 1 };
+
+                    let file_part = input[file_start..].trim();
+                    let file = Self::parse_file_arg(file_part);
+
+                    return (
+                        cmd_part,
+                        Some(Redirect {
+                            fd: Fd::Stdout,
+                            file,
+                            append,
+                        }),
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        (input, None)
+    }
+
+    fn parse_file_arg(input: &str) -> String {
+        // Убираем кавычки у имени файла
+        let mut parser = ArgParser::new(input);
+        if let Some(arg) = parser.next() {
+            arg.to_cow().to_string()
+        } else {
+            input.to_string()
         }
     }
 }

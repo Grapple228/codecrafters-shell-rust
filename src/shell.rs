@@ -1,7 +1,7 @@
 use crate::{Error, Result, arg_parser::Arg, command::Command, utils};
 use std::{
     env,
-    io::{BufRead, BufReader, BufWriter, StdinLock, StdoutLock, Write},
+    io::{BufRead, BufReader, BufWriter, StderrLock, StdinLock, StdoutLock, Write},
     path::PathBuf,
     process,
     str::FromStr,
@@ -10,6 +10,7 @@ use std::{
 pub struct Shell<'a> {
     stdin: BufReader<StdinLock<'static>>,
     stdout: BufWriter<StdoutLock<'static>>,
+    stderr: BufWriter<StderrLock<'static>>,
     path: Vec<&'a str>,
 
     cur_dir: PathBuf,
@@ -23,18 +24,26 @@ impl<'a> Shell<'a> {
         }
 
         let Some(cmd) = Command::parse(input, &self.path) else {
-            writeln!(self.stdout, "{input}: not found");
-            self.stdout.flush()?;
+            writeln!(self.stderr, "{input}: not found")?;
+            self.stderr.flush()?;
             return Ok(false);
         };
 
+        let mut stdout_writer: Box<dyn Write> = match &cmd {
+            Command::Pwd(Some(redirect))
+            | Command::Echo(_, Some(redirect))
+            | Command::Type(_, Some(redirect))
+            | Command::Cd(_, Some(redirect)) => Box::new(std::fs::File::create(&redirect.file)?),
+            _ => Box::new(&mut self.stdout),
+        };
+
         match cmd {
-            Command::Pwd => {
-                writeln!(self.stdout, "{}", self.cur_dir.display())?;
-                self.stdout.flush()?;
+            Command::Pwd(redirect) => {
+                writeln!(stdout_writer, "{}", self.cur_dir.display())?;
+                stdout_writer.flush()?;
             }
 
-            Command::Path(path_cmd, mut args) => {
+            Command::Path(path_cmd, mut args, redirect) => {
                 use std::process::Command as ProcessCommand;
 
                 // todo: replace for release
@@ -50,21 +59,21 @@ impl<'a> Shell<'a> {
                     }
                 }
 
-                cmd.stdin(std::process::Stdio::inherit())
-                    .stdout(std::process::Stdio::inherit())
-                    .stderr(std::process::Stdio::inherit());
+                if let Some(ref redir) = redirect {
+                    let file = std::fs::File::create(&redir.file)?;
+                    cmd.stdout(file);
+                } else {
+                    cmd.stdout(std::process::Stdio::inherit());
+                }
+
+                cmd.stderr(std::process::Stdio::inherit());
+                cmd.stdin(std::process::Stdio::inherit());
 
                 match cmd.status() {
-                    Ok(exit_status) => {
-                        if !exit_status.success() {
-                            let code = exit_status.code().unwrap_or(-1);
-                            writeln!(self.stdout, "{}: exited with code {}", path_cmd.name, code)?;
-                            self.stdout.flush()?;
-                        }
-                    }
+                    Ok(_) => {}
                     Err(e) => {
-                        writeln!(self.stdout, "{}: {}", path_cmd.name, e)?;
-                        self.stdout.flush()?;
+                        writeln!(self.stderr, "{}: {}", path_cmd.name, e)?;
+                        self.stderr.flush()?;
                     }
                 }
             }
@@ -73,26 +82,26 @@ impl<'a> Shell<'a> {
                 return Ok(true);
             }
 
-            Command::Echo(args) => {
+            Command::Echo(args, _) => {
                 let mut first = true;
 
                 if let Some(mut args) = args {
                     while let Some(arg) = args.next() {
                         if !first {
-                            write!(self.stdout, " ")?;
+                            write!(stdout_writer, " ")?;
                         }
                         for ch in arg.as_str() {
-                            write!(self.stdout, "{}", ch)?;
+                            write!(stdout_writer, "{}", ch)?;
                         }
                         first = false;
                     }
                 }
 
-                writeln!(self.stdout)?;
-                self.stdout.flush()?;
+                writeln!(stdout_writer)?;
+                stdout_writer.flush()?;
             }
 
-            Command::Cd(args) => {
+            Command::Cd(args, _) => {
                 let mut path = if let Some(mut args) = args {
                     args.next().unwrap_or(Arg::new("./"))
                 } else {
@@ -102,20 +111,15 @@ impl<'a> Shell<'a> {
                 // home directory
                 let cd_path = if path.equals("~") || path.starts_with("~/") {
                     let Some(home) = utils::fs::get_home_dir() else {
-                        writeln!(self.stdout, "cd: HOME not set")?;
+                        writeln!(self.stderr, "cd: HOME not set")?;
+                        self.stderr.flush()?;
                         return Ok(false);
                     };
 
                     if path.equals("~") {
                         home
                     } else {
-                        let mut chars = path.as_str();
-                        // skip "~/"
-                        chars.next();
-                        chars.next();
-                        let result: String = chars.collect();
-
-                        home.join(result)
+                        home.join(&path.to_cow()[2..])
                     }
                 } else {
                     PathBuf::from(path.to_cow().as_ref())
@@ -129,50 +133,54 @@ impl<'a> Shell<'a> {
 
                 if !cur_dir.exists() {
                     writeln!(
-                        self.stdout,
+                        self.stderr,
                         "cd: {}: No such file or directory",
                         path.as_raw()
-                    );
+                    )?;
+                    self.stderr.flush()?;
                     return Ok(false);
                 }
 
                 if !cur_dir.is_dir() {
-                    writeln!(self.stdout, "cd: {}: Not a directory", path.as_raw())?;
+                    writeln!(self.stderr, "cd: {}: Not a directory", path.as_raw())?;
+                    self.stderr.flush()?;
                     return Ok(false);
                 }
 
                 self.cur_dir = cur_dir;
             }
 
-            Command::Type(args) => {
+            Command::Type(args, _) => {
                 if let Some(mut args) = args {
                     let cmd_name = args.next().unwrap_or(Arg::new(""));
 
                     if cmd_name.is_empty() {
-                        writeln!(self.stdout, "expected a command after 'type' keyword")?;
+                        writeln!(self.stderr, "expected a command after 'type' keyword")?;
+                        self.stderr.flush()?;
                     } else {
                         let cmd_str = cmd_name.to_cow();
 
                         if let Some(cmd) = Command::parse(&cmd_str, &self.path) {
                             match cmd {
-                                Command::Path(path_cmd, _) => {
+                                Command::Path(path_cmd, _, _) => {
                                     writeln!(
-                                        self.stdout,
+                                        stdout_writer,
                                         "{} is {}",
                                         cmd_str,
                                         path_cmd.path.display()
                                     )?;
                                 }
                                 _ => {
-                                    writeln!(self.stdout, "{} is a shell builtin", cmd_str,)?;
+                                    writeln!(stdout_writer, "{} is a shell builtin", cmd_str)?;
                                 }
                             }
                         } else {
-                            writeln!(self.stdout, "{}: not found", cmd_str)?;
+                            writeln!(self.stderr, "{}: not found", cmd_str)?;
+                            self.stderr.flush()?;
                         }
                     }
 
-                    self.stdout.flush()?;
+                    stdout_writer.flush()?;
                 }
             }
         }
@@ -185,10 +193,12 @@ impl<'a> Shell<'a> {
         path: Vec<&'a str>,
         stdin: BufReader<StdinLock<'static>>,
         stdout: BufWriter<StdoutLock<'static>>,
+        stderr: BufWriter<StderrLock<'static>>,
     ) -> Self {
         Self {
-            stdin,
             stdout,
+            stdin,
+            stderr,
             path,
             cur_dir,
         }

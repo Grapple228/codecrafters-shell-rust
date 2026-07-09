@@ -1,6 +1,6 @@
 use std::{
     env,
-    io::{BufReader, BufWriter, stdin, stdout},
+    io::{BufReader, BufWriter, stderr, stdin, stdout},
 };
 
 use codecrafters_shell::{Error, Result, Shell, consts::PATH_SEPARATOR};
@@ -13,10 +13,11 @@ fn main() -> Result<()> {
         .collect();
     let stdin = BufReader::new(stdin().lock());
     let stdout = BufWriter::new(stdout().lock());
+    let stderr = BufWriter::new(stderr().lock());
 
     let cur_dir = env::current_dir()?;
 
-    let mut shell = Shell::new(cur_dir, path, stdin, stdout);
+    let mut shell = Shell::new(cur_dir, path, stdin, stdout, stderr);
     let mut line_buffer = String::with_capacity(256);
 
     loop {
