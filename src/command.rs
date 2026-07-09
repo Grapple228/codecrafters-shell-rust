@@ -69,24 +69,23 @@ impl<'a> Command<'a> {
             return None;
         }
 
-        let (cmd, args) = if let Some((cmd, args)) = trimmed.split_once(' ') {
-            (cmd, Some(ArgParser::new(args)))
-        } else {
-            (trimmed, None)
-        };
+        let mut args = ArgParser::new(trimmed);
 
-        match cmd {
+        let first_arg = args.next()?;
+        let cmd_str: String = first_arg.to_string();
+
+        match cmd_str.as_str() {
             "exit" => Some(Self::Exit),
             "pwd" => Some(Self::Pwd),
-            "echo" => Some(Self::Echo(args)),
-            "type" => Some(Self::Type(args)),
-            "cd" => Some(Self::Cd(args)),
+            "echo" => Some(Self::Echo(Some(args))),
+            "type" => Some(Self::Type(Some(args))),
+            "cd" => Some(Self::Cd(Some(args))),
             other => {
                 let Some(path_command) = PathCommand::find_in_path(other, path_dirs) else {
                     return None;
                 };
 
-                Some(Self::Path(path_command, args))
+                Some(Self::Path(path_command, Some(args)))
             }
         }
     }
